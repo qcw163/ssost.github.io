@@ -185,6 +185,7 @@
         <option value="deezer">Deezer</option>
         <option value="tidal">Tidal</option>
         <option value="spotify">Spotify</option>
+        <option value="spotifyweb">Spotify 专辑网页抓取</option>
         <option value="qobuz">Qobuz</option>
         <option value="both">全部平台</option>
       </select>
@@ -307,7 +308,7 @@
     </div>
   </section>
 
-  <footer>数据来自 Apple iTunes Search API / Deezer Public API（免密钥）· Tidal / Spotify API（需自己的开发者凭证，经本机代理）· 文本不会上传</footer>
+  <footer>数据来自 Apple iTunes Search API / Deezer Public API（免密钥）· Tidal / Spotify API（需自己的开发者凭证，经本机代理）· Spotify 专辑网页抓取（免凭证）· 文本不会上传</footer>
 </div>
 
 <!-- 详情弹窗 -->
@@ -351,7 +352,7 @@ const FIELD_LABELS = {
   album_note:'专辑简介',
   copyright:'版权', comment:'注释', country:'地区', currency:'货币',
   previewUrl:'试听', trackViewUrl:'链接', collectionViewUrl:'专辑链接', artistViewUrl:'艺人链接',
-  artworkUrl100:'封面（原始地址）', artworkUrl:'封面（原始地址）', kind:'类型', trackExplicitness:'内容分级', isStreamable:'可试听',
+  artworkUrl100:'封面（原始地址）', artworkUrl:'封面（原始地址）', url:'专辑链接', kind:'类型', trackExplicitness:'内容分级', isStreamable:'可试听',
   audioFormat:'音频格式', audio_format:'音频格式',
   trackPrice:'价格', collectionPrice:'专辑价格', itunes_album_title_id:'iTunes 专辑 ID',
   itunes_playlist_id:'iTunes 播放列表 ID', sort_album_artist:'专辑艺人排序', sort_album:'专辑排序',
@@ -527,10 +528,19 @@ async function doSearch(){
   if(source==='tidal'||source==='both'){
     const cred=getTidalCreds();
     const hasCred=!!(cred.id&&cred.secret);
-    const serverCred=!!window._tidalServerCreds;   // 服务器端 .env 预设凭证
+    // 服务器端 .env 预设凭证（页面加载时若服务器没开，这里再动态复查一次）
+    if(!hasCred && !window._tidalServerCreds){
+      const s=await fetchServerTidalCreds();
+      if(s){ window._tidalServerCreds=s; renderTidalState(); }
+    }
+    const serverCred=!!window._tidalServerCreds;
     if(!hasCred && !serverCred){
-      if(source==='both') notes.push('Tidal 未配置凭证');
-      else errors.push('Tidal 需要开发者凭证：请展开「Tidal 需授权」填写 Client ID / Secret');
+      const alive=await serverAlive();
+      if(!alive){
+        if(source==='both') notes.push('Tidal：本地服务未运行，已跳过');
+        else errors.push('本地服务未运行：请先启动服务器（python server.py 8848，或双击「启动服务器.bat」），否则无法访问任何数据源');
+      }else if(source==='both') notes.push('Tidal 未配置凭证');
+      else errors.push('Tidal 需要开发者凭证：请展开「Tidal 需授权」填写 Client ID / Secret，或在项目根目录 .env 里配置后重启服务');
     }else{
       // 2026 版 Tidal：filter[type] 已废弃，搜索必须用 filter[query]；一次返回全部类型
       const type=entity==='album'?'albums':(entity==='musicArtist'?'artists':'tracks');
@@ -580,6 +590,24 @@ async function doSearch(){
     }
   }
 
+  // ---- Spotify 专辑网页抓取（免 Premium / 免开发者凭证） ----
+  if(source==='spotifyweb'){
+    const ref=parseSpotifyRef(q);
+    if(!ref){
+      errors.push('Spotify 专辑网页抓取需要粘贴专辑链接或 22 位专辑 ID，例如 '
+        +'https://open.spotify.com/album/4m2880jivSbbyEGAKfITCa');
+    }else if(ref.kind!=='album'){
+      errors.push('网页抓取只支持专辑页面，请粘贴 open.spotify.com/album/… 的专辑链接（曲目链接请换成所属专辑）');
+    }else{
+      const data=await spotifyWebFetch(ref.id);
+      if(!data){
+        errors.push('Spotify 专辑网页抓取失败：'+(window._spotifyWebDebug||[]).join(' / '));
+      }else{
+        results.push(spotifyWebCard(data));
+      }
+    }
+  }
+
   // ---- Qobuz ----
   if(source==='qobuz'||source==='both'){
     const cred=getQobuzCreds();
@@ -621,6 +649,15 @@ function proxyBase(){
     return location.origin;             // 已在服务器页面：同源，最可靠
   }
   return 'http://localhost:8848';       // file:// 预览/双击：指向本地服务器
+}
+// 本地服务是否在运行（网页所有数据源都依赖它）
+async function serverAlive(){
+  try{
+    const resp=await fetch(`${proxyBase()}/api/health`);
+    if(!resp.ok) return false;
+    const d=await resp.json().catch(()=>null);
+    return !!(d&&d.ok);
+  }catch(e){ return false; }
 }
 
 async function itunesFetch(url, params){
@@ -771,6 +808,15 @@ function deezerJsonp(path, params){
 
 // ---------- Tidal（凭证经本地代理换取 token，前端不接触 secret 明文发送逻辑） ----------
 const TIDAL_CREDS_KEY='ssost_tidal_creds';
+// 询问本地服务器是否已预设 Tidal 凭证；服务器没开时返回 null
+async function fetchServerTidalCreds(){
+  try{
+    const resp=await fetch(`${proxyBase()}/api/tidal/creds`);
+    if(!resp.ok) return null;
+    const d=await resp.json().catch(()=>null);
+    return (d&&d.has_creds)?d:null;
+  }catch(e){ return null; }
+}
 function getTidalCreds(){
   try{ const o=JSON.parse(localStorage.getItem(TIDAL_CREDS_KEY)||'{}'); return {id:o.id||'',secret:o.secret||''}; }
   catch(e){ return {id:'',secret:''}; }
@@ -966,6 +1012,42 @@ function tidalCardsFromPayload(payload, want, country){
     }
   }
   return cards;
+}
+
+// ---------- Spotify 专辑网页抓取（免 Premium / 免开发者凭证） ----------
+// 解析 Spotify 专辑链接或裸 ID（裸 ID 按专辑处理）
+function parseSpotifyRef(text){
+  const raw=(text||'').trim();
+  if(!raw) return null;
+  if(/^[A-Za-z0-9]{22}$/.test(raw)) return {kind:'album', id:raw};
+  const m=raw.match(/\/(track|album|playlist|artist|episode|show)\/([A-Za-z0-9]{16,30})/);
+  if(m) return {kind:m[1], id:m[2]};
+  return null;
+}
+async function spotifyWebFetch(id){
+  window._spotifyWebDebug=[];
+  try{
+    const resp=await fetch(`${proxyBase()}/api/spotifyweb/album/${encodeURIComponent(id)}`);
+    const d=await resp.json().catch(()=>null);
+    if(resp.ok && d && !d.error) return d;
+    window._spotifyWebDebug.push('HTTP '+resp.status+(d&&(d.error||d.detail)?': '+String(d.error||d.detail).slice(0,160):''));
+    return null;
+  }catch(e){ window._spotifyWebDebug.push('请求失败: '+e.message); return null; }
+}
+// 服务器返回专辑页的 6 个字段 -> 卡片
+function spotifyWebCard(d){
+  return {
+    _src:'spotifyweb', _raw:d,
+    wrapperType:'collection',
+    collectionId:d.url?String(d.url).split('/').pop():undefined,
+    collectionName:d.album||'—',
+    artistName:d.artist||'—',
+    releaseDate:d.release_date||undefined,
+    label:d.label||undefined,
+    url:d.url||undefined,
+    artworkUrl100:d.cover_url||undefined,
+    _labelSource:d.label_source||'',
+  };
 }
 
 // ---------- Spotify（凭证经本地代理换取 token，前端不接触明文外发） ----------
@@ -1210,6 +1292,7 @@ function onSourceChange(){
   if(src==='deezer') hint.textContent='Deezer 数据源：免密钥，专辑详情含唱片公司、曲目数；不区分商店地区（地区选择对 Deezer 无效）。';
   else if(src==='tidal') hint.textContent='Tidal 数据源：需开发者 Client ID / Secret（免费申请）。若服务器已预设凭证则可直接搜索；否则请在上方「Tidal 需授权」填写。地区选择对 Tidal 有效。';
   else if(src==='spotify') hint.textContent='Spotify 数据源：账号须为 Premium，需在上方「Spotify 需授权」填写开发者凭证。开发模式每页最多 10 条结果；唱片公司从版权信息提取。';
+  else if(src==='spotifyweb') hint.textContent='Spotify 专辑网页抓取：粘贴 open.spotify.com/album/… 专辑链接或 22 位专辑 ID，抓取艺术家、专辑、发行日期、唱片公司、专辑链接、封面（原始地址）。无需 Premium / 开发者凭证；唱片公司由 Deezer 补充（Spotify 网页端不公开）。';
   else if(src==='qobuz') hint.textContent='Qobuz 数据源：需账号令牌。在上方「Qobuz 需授权」点「登录获取令牌」用你自己的账号登录一次即可（免费试用即可，无需付费订阅）；令牌只存本机。';
   else if(src==='both') hint.textContent='同时搜索 Apple Music、Deezer、Tidal、Spotify 与 Qobuz。未配置凭证的平台会自动跳过，不影响其他结果。';
   else hint.textContent='Apple Music 华语歌曲在 US/CN 区常无授权，搜不到时可切换到 TW / HK。平台限流约 20 次/分钟。';
@@ -1225,6 +1308,7 @@ function cardHtml(r, i){
   if(r._src==='deezer') tags.push(`<span class="tag purple">Deezer</span>`);
   else if(r._src==='tidal') tags.push(`<span class="tag orange">Tidal</span>`);
   else if(r._src==='spotify') tags.push(`<span class="tag spotify">Spotify</span>`);
+  else if(r._src==='spotifyweb') tags.push(`<span class="tag spotify">Spotify 网页</span>`);
   else if(r._src==='qobuz') tags.push(`<span class="tag qobuz">Qobuz</span>`);
   else tags.push(`<span class="tag blue">Apple</span>`);
   tags.push(`<span class="tag">${r.wrapperType==='collection'?'专辑':r.wrapperType==='artist'?'艺人':'曲目'}</span>`);
@@ -1263,6 +1347,18 @@ async function openDetail(i){
       detail=await tidalFetch(`${kind}/${id}`, params);
     }
     currentObj=normalizeTidal(r, detail, country);
+  }else if(r._src==='spotifyweb'){
+    // Spotify 专辑网页抓取：只展示 6 个字段
+    const d=r._raw||{};
+    currentObj={
+      artistName:d.artist||r.artistName||'',
+      collectionName:d.album||r.collectionName||'',
+      releaseDate:d.release_date||'',
+      label:d.label||'未获取（Spotify 网页端不公开，Deezer 也未匹配到）',
+      url:d.url||r.url||'',
+      artworkUrl100:d.cover_url||r.artworkUrl100||'',
+      _noteKey:String(d.url||d.album||''),
+    };
   }else if(r._src==='spotify'){
     // Spotify：按 ID 拉详情补全 ISRC / 唱片公司 / 曲目数
     const raw=r._spotify||{};
@@ -1561,7 +1657,7 @@ function copyCurrentJson(){
   navigator.clipboard.writeText(currentJson()).then(()=>toast('JSON 已复制')).catch(()=>toast('复制失败'));
 }
 function downloadCurrentJson(){
-  downloadJson(currentObj, currentObj.title||currentObj.trackName||'metadata');
+  downloadJson(currentObj, currentObj.title||currentObj.trackName||currentObj.collectionName||'metadata');
 }
 function downloadJson(obj, name){
   const blob=new Blob([JSON.stringify(obj,null,2)],{type:'application/json;charset=utf-8'});
@@ -1652,6 +1748,18 @@ document.querySelectorAll('.tab').forEach(tab=>{
 });
 document.addEventListener('keydown', e=>{ if(e.key==='Escape') closeModal(); });
 
+// 本地服务未运行时在页面顶部给出醒目提示
+function showServerDownBanner(){
+  if(document.getElementById('serverDownBanner')) return;
+  const el=document.createElement('div');
+  el.id='serverDownBanner';
+  el.style.cssText='padding:10px 12px;border:1px solid #e8b4b4;background:#fff4f4;color:#b03a3a;'
+    +'border-radius:8px;margin:0 0 12px;font-size:13px;line-height:1.6';
+  el.innerHTML='<b>本地服务未运行</b>：所有数据源都要经过本机代理。请在项目目录执行 '
+    +'<code>python server.py 8848</code>（或双击项目里的「启动服务器.bat」），然后刷新本页。';
+  const panel=document.getElementById('panel-search');
+  if(panel) panel.insertBefore(el, panel.firstChild);
+}
 // 初始化 Deezer 中转代理、Tidal / Spotify / Qobuz 凭证输入框与状态
 (async function(){
   const inp=document.getElementById('dzProxyTpl');
@@ -1663,11 +1771,9 @@ document.addEventListener('keydown', e=>{ if(e.key==='Escape') closeModal(); });
   if(ts) ts.value=c.secret;
   renderTidalState();
   // 查询服务器端是否预设了 Tidal 凭证（有则网页无需再填）
-  try{
-    const resp=await fetch(`${proxyBase()}/api/tidal/creds`);
-    const d=await resp.json().catch(()=>null);
-    if(d&&d.has_creds){ window._tidalServerCreds=d; renderTidalState(); }
-  }catch(e){}
+  const serverTidal=await fetchServerTidalCreds();
+  if(serverTidal){ window._tidalServerCreds=serverTidal; renderTidalState(); }
+  else if(!(await serverAlive())) showServerDownBanner();
   const sc=getSpotifyCreds();
   const si=document.getElementById('spotifyId'), ss=document.getElementById('spotifySecret');
   if(si) si.value=sc.id;
