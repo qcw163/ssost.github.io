@@ -383,6 +383,29 @@
     }).join("");
     $("modalSummary").textContent = p.summary || "该专辑暂无简介，点击下方可前往论坛阅读完整内容。";
     $("modalLink").href = p.url || "https://ssost.freeflarum.com/";
+
+    // 城通网盘：有真实地址给链接，VIP 条目按文档文字提示展示
+    var drive = p.drive || {};
+    var driveText = String(drive.text || "").trim();
+    var driveLink = String(drive.link || "").trim();
+    var driveBtn = $("modalDrive");
+    var driveTip = $("modalDriveText");
+    if (driveLink) {
+      driveBtn.href = driveLink;
+      driveBtn.hidden = false;
+      driveTip.hidden = true;
+      driveTip.textContent = "";
+    } else if (driveText) {
+      driveBtn.hidden = true;
+      driveBtn.removeAttribute("href");
+      driveTip.textContent = driveText;
+      driveTip.hidden = false;
+    } else {
+      driveBtn.hidden = true;
+      driveBtn.removeAttribute("href");
+      driveTip.hidden = true;
+      driveTip.textContent = "";
+    }
     $("detailModal").hidden = false;
     document.body.style.overflow = "hidden";
   }

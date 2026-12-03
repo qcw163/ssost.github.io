@@ -28,8 +28,8 @@ SKILL_DIR = Path(
 SCRIPT = SKILL_DIR / "tencentdocs.py"
 FILE_ID = "DQnRNc0xUY1doeE1Z"
 SHEETS = [
-    ("BB08J2", "原声音乐", ["标题", "日期", "格式", "类型"]),
-    ("tvoZCa", "史诗音乐", ["标题", "年份", "厂牌/艺人", "格式", "类型"]),
+    ("BB08J2", "原声音乐", ["标题", "日期", "格式", "类型", "城通网盘链接"]),
+    ("tvoZCa", "史诗音乐", ["标题", "年份", "厂牌/艺人", "格式", "类型", "城通网盘链接"]),
     ("tWVtbW", "艺人合集", ["艺人Artist", "字母索引", "专辑Album"]),
 ]
 
@@ -72,8 +72,33 @@ def cell_values(record: dict) -> dict[str, object]:
             out[name] = [i.get("text", "") for i in items]
         elif "url_value" in fv:
             items = fv["url_value"].get("items", [])
-            out[name] = [i.get("link", "") for i in items]
+            # 同时保留显示文字与真实地址：VIP 条目显示的是提示文字
+            out[name] = [
+                {"text": (i.get("text") or "").strip(), "link": (i.get("link") or "").strip()}
+                for i in items
+            ]
     return out
+
+
+def pick_drive(vals: dict[str, object]) -> dict[str, str]:
+    """取城通网盘信息：{'text': 显示文字, 'link': 链接（VIP 条目为空）}。"""
+    for key in ("城通网盘", "城通网盘链接", "SSOSTVIP", "网盘链接"):
+        raw = vals.get(key)
+        if not raw:
+            continue
+        if isinstance(raw, list):
+            for item in raw:
+                if isinstance(item, dict) and item.get("link"):
+                    text = item.get("text", "")
+                    # VIP 提示文字不带真实地址，按文字展示
+                    if "SSOSTVIP" in text or not text.lower().startswith("http"):
+                        return {"text": text, "link": ""}
+                    return {"text": text, "link": item["link"]}
+        elif isinstance(raw, str) and raw:
+            if raw.lower().startswith("http"):
+                return {"text": raw, "link": raw}
+            return {"text": raw, "link": ""}
+    return {"text": "", "link": ""}
 
 
 def parse_title(title: str) -> dict[str, str]:
@@ -146,6 +171,7 @@ def main() -> int:
                 genre = vals.get("类型", [])
                 if isinstance(genre, str):
                     genre = [genre]
+                drive = pick_drive(vals)
                 albums[parsed["no"]] = {
                     "title": title,
                     "artist": parsed["artist"],
@@ -155,6 +181,7 @@ def main() -> int:
                     "year": parsed["year"] or str(vals.get("日期", "") or vals.get("年份", "") or ""),
                     "genre": genre,
                     "label": str(vals.get("厂牌/艺人", "")).strip(),
+                    "drive": drive,
                     "sheet": sheet_name,
                 }
             offset += len(records)

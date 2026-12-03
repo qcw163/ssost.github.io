@@ -25,6 +25,11 @@ jobs:
       - name: 安装图片压缩依赖
         run: pip install pillow
 
+      - name: 刷新腾讯文档网盘链接
+        env:
+          TENCENT_DOCS_COOKIE: ${{ secrets.TENCENT_DOCS_COOKIE }}
+        run: python tools/fetch_drive_links.py
+
       - name: 抓取论坛数据
         run: python tools/fetch_posts.py --limit 0 --cover-limit 500
 

@@ -446,6 +446,11 @@ def build_post(disc: dict, post: dict, tag_names: dict[str, str], ref: dict | No
 
     fmt = resolve_format(fields["format"], ref_entry.get("format", ""))
 
+    # 腾讯文档里的城通网盘（会员专享条目只显示提示文字）
+    drive = ref_entry.get("drive") or {}
+    if not isinstance(drive, dict):
+        drive = {}
+
     genres = list(fields["genres"])
     if not genres:
         genres = [g for g in (ref_entry.get("genre") or []) if g]
@@ -473,6 +478,7 @@ def build_post(disc: dict, post: dict, tag_names: dict[str, str], ref: dict | No
         "style": fields["style"],
         "publisher": fields["publisher"],
         "release": fields["release"],
+        "drive": {"text": drive.get("text", ""), "link": drive.get("link", "")},
         "year": parse_year(fields["release"], title) or ref_entry.get("year", ""),
         "language": fields["language"],
         "category": fields["category"],
