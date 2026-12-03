@@ -240,21 +240,6 @@ html[data-theme="light"] .vinyl {
 .load-more button:hover { color: var(--gold); border-color: var(--gold); background: var(--gold-soft); }
 .load-more button[hidden] { display: none; }
 
-/* 栏目速览 */
-.quick-nav {
-  max-width: var(--max); margin: 0 auto; padding: 0 24px;
-  display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px;
-}
-.quick-nav.five { grid-template-columns: repeat(5, 1fr); }
-.quick-nav a {
-  display: flex; flex-direction: column; align-items: center; gap: 5px;
-  padding: 15px 8px; border: 1px solid var(--line); border-radius: 14px;
-  background: var(--surface); text-align: center; transition: .22s;
-}
-.quick-nav a:hover { transform: translateY(-3px); border-color: var(--gold); }
-.quick-nav b { font-size: 13px; font-weight: 650; }
-.quick-nav span { font-size: 10px; color: var(--muted); }
-
 /* 艺人 */
 .artist-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(166px, 1fr)); gap: 14px; }
 .artist-card {
@@ -477,6 +462,24 @@ html[data-theme="light"] .vinyl {
 }
 .toast[hidden] { display: none; }
 
+/* 窄屏：导航换到第二行并保持冻结 */
+@media (max-width: 680px) {
+  .topbar {
+    height: auto; flex-wrap: wrap; align-items: center;
+    padding: 9px 16px 0; gap: 8px 12px;
+  }
+  .nav {
+    order: 3; width: 100%; justify-content: space-between; gap: 2px;
+    padding: 2px 0 7px; overflow-x: auto; scrollbar-width: none;
+  }
+  .nav::-webkit-scrollbar { display: none; }
+  .nav a { flex: 1 1 0; min-width: 0; justify-content: center; padding: 4px 2px; white-space: nowrap; }
+  .nav a span { font-size: 12px; }
+  .nav a em { font-size: 8px; letter-spacing: .1em; }
+  .nav a::after { bottom: 0; }
+  .logo-text small { display: none; }
+}
+
 @media (max-width: 900px) {
   .hero-inner { grid-template-columns: 1fr; padding-top: 42px; gap: 10px; }
   .hero-art { height: 300px; order: -1; }
@@ -488,7 +491,6 @@ html[data-theme="light"] .vinyl {
   .sec-head { align-items: flex-start; }
   .sec-tools { align-items: flex-start; }
   .letters { justify-content: flex-start; }
-  .quick-nav, .quick-nav.five { grid-template-columns: repeat(3, 1fr); padding: 0 18px; }
   .filters { align-items: flex-start; }
   .filter-row { justify-content: flex-start; }
   .genre-grid { column-count: 3; }
@@ -496,7 +498,6 @@ html[data-theme="light"] .vinyl {
   .modal-cover { max-width: 240px; margin: 0 auto; }
 }
 @media (max-width: 620px) {
-  .nav { display: none; }
   .topbar { padding: 0 18px; }
   .section { padding: 38px 18px; }
   .hero-inner, .hero-stats { padding-left: 18px; padding-right: 18px; }
