@@ -101,12 +101,26 @@ def collect_files() -> list[str]:
             continue
         if path.name in skip_names or path.suffix == ".pyc":
             continue
-        if rel.startswith("_") and rel.endswith(".html"):
-            continue
-        if rel.startswith("shot-"):
+        if path.name.startswith("_") or rel.startswith("shot-"):
             continue
         files.append(rel)
     return sorted(files)
+
+
+BLOB_CACHE = ROOT / "tools" / "_blob_cache.json"
+
+
+def load_blob_cache() -> dict:
+    if BLOB_CACHE.exists():
+        try:
+            return json.loads(BLOB_CACHE.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            return {}
+    return {}
+
+
+def save_blob_cache(cache: dict) -> None:
+    BLOB_CACHE.write_text(json.dumps(cache), encoding="utf-8")
 
 
 def upload_blob(rel: str, token: str) -> tuple[str, str, int]:
@@ -150,24 +164,48 @@ def main() -> int:
         print("  …")
         return 0
 
-    # 1) 上传 blob
+    # 1) 上传 blob（带本地缓存，重复文件免上传）
     print("→ 上传文件内容（blob）…")
+    cache = load_blob_cache()
     entries: list[dict] = []
-    done = 0
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        futures = {pool.submit(upload_blob, f, token): f for f in files}
-        for fut in as_completed(futures):
-            rel, sha, size = fut.result()
-            entries.append({"path": rel, "mode": "100644", "type": "blob", "sha": sha})
-            done += 1
-            if done % 200 == 0:
-                print(f"   已上传 {done}/{len(files)}…", flush=True)
-    print(f"   完成 {len(entries)} 个文件")
+    pending: list[str] = []
+    for rel in files:
+        path = ROOT / rel
+        size = path.stat().st_size
+        mtime = int(path.stat().st_mtime)
+        hit = cache.get(rel)
+        if hit and hit.get("size") == size and hit.get("mtime") == mtime:
+            entries.append({"path": rel, "mode": "100644", "type": "blob", "sha": hit["sha"]})
+        else:
+            pending.append(rel)
 
-    # 2) 创建 tree
-    print("→ 生成目录树（tree）…")
-    tree = api(f"/repos/{DEFAULT_REPO}/git/trees", "POST", {"tree": entries}, token)
-    print(f"   tree sha = {tree['sha']}")
+    if pending:
+        done = 0
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            futures = {pool.submit(upload_blob, f, token): f for f in pending}
+            for fut in as_completed(futures):
+                rel, sha, size = fut.result()
+                entries.append({"path": rel, "mode": "100644", "type": "blob", "sha": sha})
+                stat = (ROOT / rel).stat()
+                cache[rel] = {"sha": sha, "size": size, "mtime": int(stat.st_mtime)}
+                done += 1
+                if done % 200 == 0:
+                    save_blob_cache(cache)
+                    print(f"   已上传 {done}/{len(pending)}…", flush=True)
+        save_blob_cache(cache)
+    print(f"   共 {len(entries)} 个文件（本次新上传 {len(pending)} 个）")
+
+    # 2) 创建 tree（分块 + base_tree 累加，避免单请求过大超时）
+    print("→ 生成目录树（tree，分块提交）…")
+    tree_sha = ""
+    chunk_size = 200
+    for i in range(0, len(entries), chunk_size):
+        payload = {"tree": entries[i: i + chunk_size]}
+        if tree_sha:
+            payload["base_tree"] = tree_sha
+        tree = api(f"/repos/{DEFAULT_REPO}/git/trees", "POST", payload, token)
+        tree_sha = tree["sha"]
+        print(f"   {min(i + chunk_size, len(entries))}/{len(entries)} → tree {tree_sha[:8]}", flush=True)
 
     # 3) 创建 commit（保留远端历史）
     parent = ""

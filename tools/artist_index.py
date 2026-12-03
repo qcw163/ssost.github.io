@@ -40,6 +40,24 @@ INVISIBLE_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\ufeff]")
 # 结尾的括号别名，如 '下村阳子（Yoko Shimomura）'
 ALIAS_RE = re.compile(r"\s*[（(]\s*([^（()（）]{1,48})\s*[)）]\s*$")
 
+# 泛化艺人名 → 规范群星名称（目录艺人列显示用）
+GENERIC_ARTIST_MAP = {
+    "原声带": "华语群星",
+    "华语原声带": "华语群星",
+    "中国原声带": "华语群星",
+    "Various Artists": "华语群星",
+    "群星": "华语群星",
+    "韩国原声带": "韩国群星",
+    "日韩原声带": "韩国群星",
+    "韩国ACG": "韩国群星",
+    "韩国群星（Korea Various Artists）": "韩国群星",
+    "韩国群星 (Korea Various Artists)": "韩国群星",
+    "日本原声带": "日本群星",
+    "日本ACG": "日本群星",
+    "日本群星 (Japan Various Artists)": "日本群星",
+    "日本群星（日本Various Artists）": "日本群星",
+}
+
 
 def to_simplified(text: str) -> str:
     """繁体转简体（仅映射表覆盖的汉字）。"""
@@ -95,10 +113,10 @@ def build_artist_canonical(names) -> dict[str, str]:
 
 
 def clean_artist_name(name: str) -> str:
-    """去掉前导 '#'、空白与不可见字符。"""
+    """去掉前导 '#'、空白与不可见字符，并把泛化名换成规范群星名称。"""
     s = INVISIBLE_RE.sub("", (name or "").strip())
     s = s.lstrip("#").strip()
-    return s
+    return GENERIC_ARTIST_MAP.get(s, s)
 
 
 def is_cjk_char(ch: str) -> bool:
@@ -142,27 +160,18 @@ def artist_letter(name: str) -> str:
     return _first_letter(base)
 
 
+# 固定写法（乐队名本身带 &），不拆分
+BAND_NAMES = {"city & vine", "city & vine production music"}
+
+
 def _split_amp(chunk: str) -> list[str]:
-    """按 '&' 拆分：无空格紧贴，或左侧为中日韩文字时才算多位艺人。"""
+    """按 '&' 拆分多位艺人；少数本身带 & 的乐队名保持原样。"""
     if "&" not in chunk:
         return [chunk.strip()]
-    parts = re.split(r"\s*&\s*", chunk)
-    if len(parts) == 1:
+    if chunk.strip().lower() in BAND_NAMES:
         return [chunk.strip()]
-    out: list[str] = []
-    for part in parts:
-        part = part.strip()
-        if part:
-            out.append(part)
-    # 判断这次拆分是否合理：原文里 & 紧贴，或左侧以中日韩字符结尾
-    idx = chunk.find("&")
-    prev_char = chunk[idx - 1] if idx > 0 else ""
-    tight = bool(prev_char) and not prev_char.isspace()
-    left = chunk[:idx].rstrip()
-    cjk_left = bool(left) and is_cjk_char(left[-1])
-    if tight or cjk_left:
-        return out
-    return [chunk.strip()]
+    parts = [p.strip() for p in re.split(r"\s*&\s*", chunk) if p.strip()]
+    return parts or [chunk.strip()]
 
 
 def _split_dot(chunk: str) -> list[str]:
